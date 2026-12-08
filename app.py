@@ -4,6 +4,11 @@ from PIL import Image
 from fpdf import FPDF
 from fundus_check import looks_like_fundus
 
+import os, urllib.request
+MODEL_PATH = "risk_model_v3.keras"
+if not os.path.exists(MODEL_PATH):
+    urllib.request.urlretrieve("https://huggingface.co/SARo0/retina-heart-risk/resolve/main/risk_model_v3.keras", MODEL_PATH)
+
 IMG = 320
 
 def crop_black(img, tol=10):
@@ -16,7 +21,7 @@ NAMES = ['Low', 'Moderate', 'High']
 
 @st.cache_resource
 def load():
-    model = tf.keras.models.load_model('risk_model_v3.keras', safe_mode=False,
+    model = tf.keras.models.load_model(MODEL_PATH, safe_mode=False,)
         custom_objects={'preprocess_input': tf.keras.applications.resnet50.preprocess_input})
     base = [l for l in model.layers if l.name.startswith('resnet50')][0]
     idx = model.layers.index(base)
