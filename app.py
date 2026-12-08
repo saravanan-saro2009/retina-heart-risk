@@ -5,11 +5,16 @@ from fpdf import FPDF
 from fundus_check import looks_like_fundus
 
 import os, urllib.request
+
 MODEL_PATH = "risk_model_v3.keras"
 if not os.path.exists(MODEL_PATH):
-    urllib.request.urlretrieve("https://huggingface.co/SARo0/retina-heart-risk/resolve/main/risk_model_v3.keras", MODEL_PATH)
+    urllib.request.urlretrieve(
+        "https://huggingface.co/SARo0/retina-heart-risk/resolve/main/risk_model_v3.keras",
+        MODEL_PATH,
+    )
 
 IMG = 320
+
 
 def crop_black(img, tol=10):
     m = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY) > tol
@@ -17,11 +22,18 @@ def crop_black(img, tol=10):
         return img
     ys, xs = np.where(m)
     return img[ys.min():ys.max()+1, xs.min():xs.max()+1]
+
+
 NAMES = ['Low', 'Moderate', 'High']
+
 
 @st.cache_resource
 def load():
-      model = tf.keras.models.load_model(MODEL_PATH, safe_mode=False, custom_objects={'preprocess_input': tf.keras.applications.resnet50.preprocess_input})
+    model = tf.keras.models.load_model(
+        MODEL_PATH,
+        safe_mode=False,
+        custom_objects={'preprocess_input': tf.keras.applications.resnet50.preprocess_input},
+    )
     base = [l for l in model.layers if l.name.startswith('resnet50')][0]
     idx = model.layers.index(base)
     last = base.get_layer('conv5_block3_out')
@@ -29,12 +41,15 @@ def load():
     head = tf.keras.Sequential(model.layers[idx + 1:])
     return gm, head
 
+
 gm, head = load()
+
 
 def preprocess(img, size=IMG):
     img = crop_black(img)
     img = cv2.resize(img, (size, size))
     return cv2.addWeighted(img, 4, cv2.GaussianBlur(img, (0, 0), size / 30), -4, 128)
+
 
 def gradcam(img):
     x = tf.keras.applications.resnet50.preprocess_input(img[None].astype('float32'))
@@ -50,12 +65,14 @@ def gradcam(img):
     heat = cm.jet(cam)[..., :3]
     return 0.6 * (img / 255.0) + 0.4 * heat, preds.numpy()[0]
 
+
 def vessel_map(img):
     g = cv2.resize(img, (IMG * 2, IMG * 2))[:, :, 1]
     g = cv2.createCLAHE(2.0, (8, 8)).apply(g)
     bh = cv2.morphologyEx(g, cv2.MORPH_BLACKHAT, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15)))
     _, m = cv2.threshold(bh, 12, 255, cv2.THRESH_BINARY)
     return m
+
 
 def clinical_score(age, sex, sbp, chol, hdl, smoker, diabetes):
     pts = (0 if age < 40 else 1 if age < 50 else 2 if age < 60 else 3 if age < 70 else 4)
@@ -67,8 +84,10 @@ def clinical_score(age, sex, sbp, chol, hdl, smoker, diabetes):
     pts += 2 if diabetes else 0
     return pts / 15
 
+
 def level(s):
     return 'Low' if s < 0.33 else 'Moderate' if s < 0.66 else 'High'
+
 
 def make_pdf(orig, overlay, vessels, name, age, retina_risk, clin_risk, final_risk, final_score, probs):
     pdf = FPDF()
@@ -97,6 +116,7 @@ def make_pdf(orig, overlay, vessels, name, age, retina_risk, clin_risk, final_ri
     pdf.set_font('Helvetica', 'I', 10)
     pdf.multi_cell(0, 6, 'Prototype for screening research only. Not a medical diagnosis. Please consult a doctor.')
     return bytes(pdf.output())
+
 
 st.title("AI-Based Heart Attack Risk Prediction Using Retinal Eye Images")
 st.caption("Prototype for screening research. Not a medical diagnosis.")
