@@ -21,8 +21,7 @@ NAMES = ['Low', 'Moderate', 'High']
 
 @st.cache_resource
 def load():
-    model = tf.keras.models.load_model(MODEL_PATH, safe_mode=False,)
-        custom_objects={'preprocess_input': tf.keras.applications.resnet50.preprocess_input})
+      model = tf.keras.models.load_model(MODEL_PATH, safe_mode=False, custom_objects={'preprocess_input': tf.keras.applications.resnet50.preprocess_input})
     base = [l for l in model.layers if l.name.startswith('resnet50')][0]
     idx = model.layers.index(base)
     last = base.get_layer('conv5_block3_out')
