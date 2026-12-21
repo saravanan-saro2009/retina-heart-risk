@@ -25,11 +25,25 @@ NAMES = ['Low', 'Moderate', 'High']
 
 @st.cache_resource
 def load():
-    model = tf.keras.models.load_model(
-        MODEL_PATH,
-        safe_mode=False,
-        custom_objects={'preprocess_input': tf.keras.applications.resnet50.preprocess_input},
-    )
+    try:
+        model = tf.keras.models.load_model(
+            MODEL_PATH,
+            safe_mode=False,
+            custom_objects={'preprocess_input': tf.keras.applications.resnet50.preprocess_input},
+        )
+    except KeyError as error:
+        if "config.json" not in str(error):
+            raise
+        st.warning("The v4 model archive is invalid; loading the previous v3 model instead.")
+        urllib.request.urlretrieve(
+            "https://huggingface.co/SARo0/retina-heart-risk/resolve/main/risk_model_v3.keras",
+            MODEL_PATH,
+        )
+        model = tf.keras.models.load_model(
+            MODEL_PATH,
+            safe_mode=False,
+            custom_objects={'preprocess_input': tf.keras.applications.resnet50.preprocess_input},
+        )
     base = [l for l in model.layers if l.name.startswith('resnet50')][0]
     idx = model.layers.index(base)
     last = base.get_layer('conv5_block3_out')
