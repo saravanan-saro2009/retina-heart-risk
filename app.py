@@ -5,9 +5,9 @@ from fpdf import FPDF
 from fundus_check import looks_like_fundus
 
 import os, urllib.request
-
-MODEL_PATH = "risk_model_v3.keras"
+MODEL_PATH = "risk_model_v4.keras"
 if not os.path.exists(MODEL_PATH):
+    urllib.request.urlretrieve("https://huggingface.co/SARo0/retina-heart-risk-v4/resolve/main/risk_model_v4.keras", MODEL_PATH):
     urllib.request.urlretrieve(
         "https://huggingface.co/SARo0/retina-heart-risk/resolve/main/risk_model_v3.keras",
         MODEL_PATH,
