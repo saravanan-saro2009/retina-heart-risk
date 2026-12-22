@@ -4,10 +4,16 @@ from PIL import Image
 from fpdf import FPDF
 from fundus_check import looks_like_fundus
 
-import os, urllib.request
+import os, urllib.request, urllib.error
 MODEL_PATH = "risk_model_v4.keras"
 if not os.path.exists(MODEL_PATH):
-    urllib.request.urlretrieve("https://huggingface.co/SARo0/retina-heart-risk-v4/resolve/main/risk_model_v4.keras", MODEL_PATH)
+    try:
+        urllib.request.urlretrieve("https://huggingface.co/SARo0/retina-heart-risk-v4/resolve/main/risk_model_v4.keras", MODEL_PATH)
+    except (urllib.error.URLError, urllib.error.HTTPError):
+        urllib.request.urlretrieve(
+            "https://huggingface.co/SARo0/retina-heart-risk/resolve/main/risk_model_v3.keras",
+            MODEL_PATH,
+        )
 
 IMG = 320
 
@@ -31,8 +37,8 @@ def load():
             safe_mode=False,
             custom_objects={'preprocess_input': tf.keras.applications.resnet50.preprocess_input},
         )
-    except KeyError as error:
-        if "config.json" not in str(error):
+    except (KeyError, OSError, ValueError) as error:
+        if "config.json" not in str(error) and not isinstance(error, (OSError, ValueError)):
             raise
         st.warning("The v4 model archive is invalid; loading the previous v3 model instead.")
         urllib.request.urlretrieve(
