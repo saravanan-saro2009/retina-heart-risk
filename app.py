@@ -5,15 +5,17 @@ from fpdf import FPDF
 from fundus_check import looks_like_fundus
 
 import os, urllib.request, urllib.error
-MODEL_PATH = "risk_model_v4.keras"
-if not os.path.exists(MODEL_PATH):
-    try:
-        urllib.request.urlretrieve("https://huggingface.co/SARo0/retina-heart-risk-v4/resolve/main/risk_model_v4.keras", MODEL_PATH)
-    except (urllib.error.URLError, urllib.error.HTTPError):
-        urllib.request.urlretrieve(
-            "https://huggingface.co/SARo0/retina-heart-risk/resolve/main/risk_model_v3.keras",
-            MODEL_PATH,
-        )
+
+MODEL_SOURCES = {
+    "v3": (
+        "risk_model_v3.keras",
+        "https://huggingface.co/SARo0/retina-heart-risk/resolve/main/risk_model_v3.keras",
+    ),
+    "v4": (
+        "risk_model_v4.keras",
+        "https://huggingface.co/SARo0/retina-heart-risk-v4/resolve/main/risk_model_v4.keras",
+    ),
+}
 
 IMG = 320
 
@@ -30,35 +32,30 @@ NAMES = ['Low', 'Moderate', 'High']
 
 
 @st.cache_resource
-def load():
+def load(model_version):
+    def load_model_file(version):
+        model_path, model_url = MODEL_SOURCES[version]
+        if not os.path.exists(model_path):
+            urllib.request.urlretrieve(model_url, model_path)
+        return tf.keras.models.load_model(
+            model_path,
+            safe_mode=False,
+            custom_objects={'preprocess_input': tf.keras.applications.resnet50.preprocess_input},
+        )
+
     try:
-        model = tf.keras.models.load_model(
-            MODEL_PATH,
-            safe_mode=False,
-            custom_objects={'preprocess_input': tf.keras.applications.resnet50.preprocess_input},
-        )
-    except (KeyError, OSError, ValueError) as error:
-        if "config.json" not in str(error) and not isinstance(error, (OSError, ValueError)):
+        model = load_model_file(model_version)
+    except (KeyError, OSError, ValueError, urllib.error.URLError):
+        if model_version != "v4":
             raise
-        st.warning("The v4 model archive is invalid; loading the previous v3 model instead.")
-        urllib.request.urlretrieve(
-            "https://huggingface.co/SARo0/retina-heart-risk/resolve/main/risk_model_v3.keras",
-            MODEL_PATH,
-        )
-        model = tf.keras.models.load_model(
-            MODEL_PATH,
-            safe_mode=False,
-            custom_objects={'preprocess_input': tf.keras.applications.resnet50.preprocess_input},
-        )
+        model_version = "v3"
+        model = load_model_file(model_version)
     base = [l for l in model.layers if l.name.startswith('resnet50')][0]
     idx = model.layers.index(base)
     last = base.get_layer('conv5_block3_out')
     gm = tf.keras.Model(base.input, [last.output, base.output])
     head = tf.keras.Sequential(model.layers[idx + 1:])
-    return gm, head
-
-
-gm, head = load()
+    return gm, head, model_version
 
 
 def preprocess(img, size=IMG):
@@ -67,7 +64,7 @@ def preprocess(img, size=IMG):
     return cv2.addWeighted(img, 4, cv2.GaussianBlur(img, (0, 0), size / 30), -4, 128)
 
 
-def gradcam(img):
+def gradcam(img, gm, head):
     x = tf.keras.applications.resnet50.preprocess_input(img[None].astype('float32'))
     with tf.GradientTape() as tape:
         conv, feat = gm(x)
@@ -105,13 +102,17 @@ def level(s):
     return 'Low' if s < 0.33 else 'Moderate' if s < 0.66 else 'High'
 
 
-def make_pdf(orig, overlay, vessels, name, age, retina_risk, clin_risk, final_risk, final_score, probs):
+def make_pdf(
+    orig, overlay, vessels, name, age, model_version, retina_risk, clin_risk,
+    final_risk, final_score, probs,
+):
     pdf = FPDF()
     pdf.add_page()
     pdf.set_font('Helvetica', 'B', 16)
     pdf.cell(0, 10, 'Retinal Heart Risk Screening Report', new_x='LMARGIN', new_y='NEXT')
     pdf.set_font('Helvetica', '', 11)
     pdf.cell(0, 7, f'Patient: {name}   Age: {age}   Date: {datetime.date.today()}', new_x='LMARGIN', new_y='NEXT')
+    pdf.cell(0, 7, f'AI model: Model {model_version[1:]}', new_x='LMARGIN', new_y='NEXT')
     pdf.ln(3)
     tmp = tempfile.mkdtemp()
     for i, (im, nm) in enumerate([(orig, 'orig'), (overlay, 'cam'), (vessels, 'ves')]):
@@ -138,6 +139,11 @@ st.title("AI-Based Heart Attack Risk Prediction Using Retinal Eye Images")
 st.caption("Prototype for screening research. Not a medical diagnosis.")
 
 with st.sidebar:
+    selected_model = st.selectbox(
+        "AI model",
+        options=["v4", "v3"],
+        format_func=lambda version: f"Model {version[1:]}",
+    )
     st.header("Clinical data")
     name = st.text_input("Patient name", "Demo Patient")
     age = st.slider("Age", 20, 90, 50)
@@ -148,6 +154,10 @@ with st.sidebar:
     smoker = st.checkbox("Smoker")
     diabetes = st.checkbox("Diabetes")
 
+gm, head, loaded_model = load(selected_model)
+if loaded_model != selected_model:
+    st.warning(f"Model 4 could not be loaded; using Model {loaded_model[1:]} instead.")
+
 f = st.file_uploader("Upload a retinal fundus image", type=['png', 'jpg', 'jpeg'])
 if f:
     original = np.array(Image.open(f).convert('RGB'))
@@ -155,7 +165,7 @@ if f:
         st.error("This does not look like a retinal fundus image. Please upload a colour retina photo (dark background, round reddish eye).")
         st.image(original, width=250)
         st.stop()
-    overlay, p = gradcam(preprocess(original))
+    overlay, p = gradcam(preprocess(original), gm, head)
     ves = vessel_map(original)
 
     retina_score = float(p[1] * 0.5 + p[2] * 1.0)
@@ -175,6 +185,9 @@ if f:
     m2.metric("Clinical factors", clin_risk, f"{clin:.0%} score", delta_color="off")
     st.bar_chart({n: float(v) for n, v in zip(NAMES, p)})
 
-    pdf = make_pdf(original, overlay, ves, name, age, retina_risk, clin_risk, final_risk, final, p)
+    pdf = make_pdf(
+        original, overlay, ves, name, age, loaded_model, retina_risk, clin_risk,
+        final_risk, final, p,
+    )
     st.download_button("Download patient report (PDF)", pdf, "risk_report.pdf", "application/pdf")
     st.caption("Combined risk = 60% retina AI + 40% simplified clinical score (demo weights, not validated).")
